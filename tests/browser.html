@@ -11,6 +11,7 @@
 <ytd-guide-entry-renderer id="localized-sidebar-short"><a title="ショート" role="link"><yt-icon><svg viewBox="0 0 24 24"><path d="m13.467 1.19-8 4.7a5 5 0 00-.255 8.46"></path></svg></yt-icon>ショート</a></ytd-guide-entry-renderer>
 <ytd-guide-entry-renderer id="sidebar-subscriptions"><a title="Subscriptions" href="/feed/subscriptions">Subscriptions</a></ytd-guide-entry-renderer>
 <a id="ordinary-shorts-title" title="Shorts" href="/watch?v=ordinary">A regular video named Shorts</a>
+<a id="logo" href="/@brand">Brand link with id=logo</a>
 <ytd-search>
   <ytd-video-renderer id="ordinary"><a href="/watch?v=example">Ordinary search result</a></ytd-video-renderer>
   <ytd-video-renderer id="short"><a href="/shorts/example">Short</a></ytd-video-renderer>
@@ -18,6 +19,7 @@
   <ytd-shelf-renderer id="shelf"><span id="title">For you</span></ytd-shelf-renderer>
 </ytd-search>
 <ytd-browse page-subtype="channels"><ytd-rich-shelf-renderer id="channel-shelf"><span id="title">For you</span></ytd-rich-shelf-renderer></ytd-browse>
+<ytd-browse id="reused-browse" page-subtype="subscriptions"><ytd-rich-shelf-renderer id="reused-subs-shelf"><span id="title">For you</span></ytd-rich-shelf-renderer></ytd-browse>
 <ytd-watch-flexy><div id="columns">
 <div id="primary"><div id="comments">Comments</div><button class="ytp-play-button">Play</button>
 <div id="movie_player" style="position:relative;width:320px;height:180px"><div class="html5-video-container"><video class="html5-main-video" style="position:absolute;width:200px;height:100px"></video></div></div>
@@ -83,6 +85,50 @@ toggle.addEventListener("click", () => toggle.setAttribute("aria-checked", toggl
   late.innerHTML = '<a href="/shorts/late">Late Short</a>';
   document.querySelector("ytd-search").appendChild(late);
   check("New Shorts results are hidden automatically", !late.checkVisibility());
+  const lateShelf = document.createElement("ytd-shelf-renderer");
+  lateShelf.innerHTML = '<span id="title">People also watched</span>';
+  document.querySelector("ytd-search").appendChild(lateShelf);
+  await frame();
+  check("Dynamically appended recommendation shelf is hidden", !lateShelf.checkVisibility());
+  lateShelf.querySelector("#title").firstChild.data = "Latest uploads";
+  await frame();
+  check("Shelf restored via direct text node mutation", lateShelf.checkVisibility());
+  lateShelf.querySelector("#title").firstChild.data = "Trending";
+  await frame();
+  check("Shelf hidden again via direct text node mutation", !lateShelf.checkVisibility());
+  const logoLink = document.querySelector("ytd-topbar-logo-renderer a");
+  logoLink.setAttribute("href", "/?bp=home");
+  await frame();
+  check("Reset logo href is rewritten back to subscriptions", logoLink.getAttribute("href") === "/feed/subscriptions");
+  check("Subscriptions recommendation shelf is hidden", !visible("#reused-subs-shelf"));
+  document.querySelector("#reused-browse").setAttribute("page-subtype", "channels");
+  await frame();
+  check("Reused browse container switched to channels restores shelf without nav event", visible("#reused-subs-shelf"));
+  document.querySelector("#reused-browse").setAttribute("page-subtype", "subscriptions");
+  await frame();
+  check("Late page-subtype switch to subscriptions hides shelf", !visible("#reused-subs-shelf"));
+  const detachedBrowse = document.querySelector("#reused-browse");
+  detachedBrowse.remove();
+  document.dispatchEvent(new CustomEvent("yt-navigate-finish"));
+  await frame();
+  detachedBrowse.setAttribute("page-subtype", "channels");
+  document.querySelector("#fixtures").appendChild(detachedBrowse);
+  await frame();
+  check("Detached hidden shelf reattached under channels is restored", visible("#reused-subs-shelf"));
+  check("Anchor with id=logo outside header is untouched", document.querySelector("a#logo").getAttribute("href") === "/@brand");
+  const ignoredToggle = document.createElement("button");
+  ignoredToggle.className = "ytp-autonav-toggle-button";
+  ignoredToggle.setAttribute("aria-checked", "true");
+  let ignoredClicks = 0;
+  ignoredToggle.addEventListener("click", () => {
+    if (++ignoredClicks > 1) ignoredToggle.setAttribute("aria-checked", "false");
+  });
+  await new Promise(resolve => setTimeout(resolve, 600));
+  document.querySelector("ytd-watch-flexy #primary").appendChild(ignoredToggle);
+  await new Promise(resolve => setTimeout(resolve, 700));
+  await frame();
+  check("Autoplay toggle is re-clicked if the first click is ignored", ignoredToggle.getAttribute("aria-checked") === "false" && ignoredClicks === 2);
+  ignoredToggle.remove();
   await new Promise(resolve => setTimeout(resolve, 600));
   toggle.setAttribute("aria-checked", "true");
   await frame();
