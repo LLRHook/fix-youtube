@@ -11,7 +11,7 @@ const puppeteer = require("puppeteer");
 const root = path.resolve(__dirname, "../..");
 const HOSTS = new Set(["www.youtube.com", "youtube.com"]);
 // Last configurable release (0.2.0). Its dynamic redirect rules must be removed on upgrade.
-const LEGACY_COMMIT = "8ec06f45ae39ba6e6ac9aeefb8917474c52dd63b";
+const LEGACY_COMMIT = "4ed3e9ab29cac3982a432dd8dea05f1caf313a02";
 
 const PAGE = `<!doctype html><meta charset="utf-8"><title>YouTube fixture</title>
 <style>ytd-video-renderer,ytd-guide-entry-renderer,ytd-watch-flexy,#secondary{display:block}</style>
