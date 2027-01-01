@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <meta charset="utf-8">
 <title>Fix YouTube browser regression checks</title>
 <link rel="stylesheet" href="../styles.css">
@@ -14,6 +14,11 @@
 <a id="logo" href="/@brand">Brand link with id=logo</a>
 <ytd-search>
   <ytd-video-renderer id="ordinary"><a href="/watch?v=example">Ordinary search result</a></ytd-video-renderer>
+  <ytd-video-renderer id="cites-short"><a id="video-title" href="/watch?v=normal">Full length</a><a href="/shorts/example">Reference</a></ytd-video-renderer>
+  <ytd-compact-video-renderer id="compact"><a id="thumbnail" href="/watch?v=normal">Ordinary</a><span><a href="/shorts/example">Reference</a></span></ytd-compact-video-renderer>
+  <ytd-rich-item-renderer id="rich"><div><a id="thumbnail" href="/shorts/actual">Short</a></div></ytd-rich-item-renderer>
+  <yt-lockup-view-model id="lockup"><a class="yt-lockup-view-model__content-image" href="/watch?v=main">Ordinary</a><a href="/shorts/example">Reference</a></yt-lockup-view-model>
+  <yt-lockup-view-model id="lockup-short"><a class="yt-lockup-metadata-view-model__title" href="/shorts/actual">Short</a><span>Today</span></yt-lockup-view-model>
   <ytd-video-renderer id="short"><a href="/shorts/example">Short</a></ytd-video-renderer>
   <grid-shelf-view-model id="modern-shelf"><ytm-shorts-lockup-view-model-v2><ytm-shorts-lockup-view-model id="modern-short"><a href="/shorts/modern">Modern Short</a></ytm-shorts-lockup-view-model></ytm-shorts-lockup-view-model-v2></grid-shelf-view-model>
   <ytd-shelf-renderer id="shelf"><span id="title">For you</span></ytd-shelf-renderer>
@@ -22,8 +27,8 @@
 <ytd-browse id="reused-browse" page-subtype="subscriptions"><ytd-rich-shelf-renderer id="reused-subs-shelf"><span id="title">For you</span></ytd-rich-shelf-renderer></ytd-browse>
 <ytd-watch-flexy><div id="columns">
 <div id="primary"><div id="comments">Comments</div><button class="ytp-play-button">Play</button>
-<div id="movie_player" style="position:relative;width:320px;height:180px"><div class="html5-video-container"><video class="html5-main-video" style="position:absolute;width:200px;height:100px"></video></div></div>
-<div class="ytp-autonav-toggle-button-container"><button class="ytp-autonav-toggle-button" aria-checked="true">Autoplay</button></div></div>
+<div id="movie_player" style="position:relative;width:320px;height:180px"><div class="html5-video-container"><video class="html5-main-video" style="position:absolute;width:200px;height:100px"></video></div>
+<div class="ytp-autonav-toggle-button-container"><button class="ytp-autonav-toggle-button" aria-checked="true">Autoplay</button></div></div></div>
 <div id="secondary"><div id="related">Recommended videos</div>
 <ytd-playlist-panel-renderer hidden>Queue</ytd-playlist-panel-renderer>
 <ytd-live-chat-frame hide-chat-frame>Chat</ytd-live-chat-frame>
@@ -53,6 +58,9 @@ toggle.addEventListener("click", () => toggle.setAttribute("aria-checked", toggl
   check("Localized Shorts shortcut is hidden by its icon", !visible("#localized-sidebar-short"));
   check("Subscriptions shortcut remains visible", visible("#sidebar-subscriptions"));
   check("Shorts title outside navigation remains visible", visible("#ordinary-shorts-title"));
+  check("An ordinary video can cite a Short in its description", visible("#cites-short") && visible("#compact"));
+  check("The thumbnail can identify a Short inside a rich card", !visible("#rich"));
+  check("Modern cards distinguish destinations from descriptions", visible("#lockup") && !visible("#lockup-short"));
   check("Shorts search result is hidden", !visible("#short"));
   check("Current desktop Shorts cards and their shelf are hidden", !visible("#modern-short") && !visible("#modern-shelf"));
   check("Recommendations are hidden", !visible("#related"));
@@ -124,7 +132,7 @@ toggle.addEventListener("click", () => toggle.setAttribute("aria-checked", toggl
     if (++ignoredClicks > 1) ignoredToggle.setAttribute("aria-checked", "false");
   });
   await new Promise(resolve => setTimeout(resolve, 600));
-  document.querySelector("ytd-watch-flexy #primary").appendChild(ignoredToggle);
+  document.querySelector("ytd-watch-flexy #movie_player").appendChild(ignoredToggle);
   await new Promise(resolve => setTimeout(resolve, 700));
   await frame();
   check("Autoplay toggle is re-clicked if the first click is ignored", ignoredToggle.getAttribute("aria-checked") === "false" && ignoredClicks === 2);

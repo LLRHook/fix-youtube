@@ -9,18 +9,21 @@ function load(pathname, options = {}) {
   let observe, observerCallback, clicks = 0, now = 1000;
   const links = options.links || [];
   const shelves = options.shelves || [];
-  const toggle = options.toggle ? { click() { clicks++; } } : null;
+  const toggle = options.toggle ? { click() { clicks++; }, matches(s) { return s.startsWith('ytd-watch'); }, closest() { return null; } } : null;
   const document = {
     documentElement: options.noRoot ? null : {},
     addEventListener(name, fn) { events[name] = fn; },
-    querySelectorAll(selector) { return selector.startsWith("ytd-topbar") ? links : shelves; },
+    querySelectorAll(selector) {
+      if (selector.startsWith("ytd-watch")) return toggle ? [toggle] : [];
+      return selector.startsWith("ytd-topbar") ? links : shelves;
+    },
     querySelector() { return toggle; },
   };
   const window = { addEventListener(name, fn) { windowEvents[name] = fn; } };
   window.top = options.iframe ? {} : window;
   const location = { pathname, replace(url) { redirects.push(url); } };
   vm.runInNewContext(source, {
-    window, document, location, Date: { now: () => now },
+    window, document, location, performance: { now: () => now }, Date: { now: () => now },
     requestAnimationFrame(fn) { frames.push(fn); },
     setTimeout(fn) { timers.push(fn); return timers.length; },
     MutationObserver: class {
@@ -71,7 +74,9 @@ test("DOM updates are coalesced and autoplay changes are observed", () => {
   const page = load("/watch");
   page.mutate(); page.mutate(); page.mutate();
   assert.equal(page.frames.length, 1);
-  assert.deepEqual(Array.from(page.config().attributeFilter), ["aria-checked", "href", "page-subtype"]);
+  assert.deepEqual(Array.from(page.config().attributeFilter), [
+    "aria-checked", "href", "page-subtype", "hidden", "aria-hidden", "disabled", "aria-disabled",
+  ]);
   page.frames.shift()();
   page.mutate();
   assert.equal(page.frames.length, 1);
@@ -262,6 +267,13 @@ function createDOMHarness(pathname = "/results") {
       this._attrs.set(n, s);
       if (this.isConnected) emit({ type: "attributes", target: this, attributeName: n });
     }
+    removeAttribute(n) {
+      if (this._attrs.delete(n) && this.isConnected) emit({ type: "attributes", target: this, attributeName: n });
+    }
+    contains(node) {
+      for (let n = node; n; n = n.parentElement) if (n === this) return true;
+      return false;
+    }
     get textContent() { return this.childNodes.map(c => c.textContent).join(""); }
     set textContent(v) {
       const removed = this.childNodes.slice();
@@ -329,7 +341,7 @@ function createDOMHarness(pathname = "/results") {
     stats, document, window, location, redirects, make,
     start() {
       vm.runInNewContext(source, {
-        window, document, location, Date: { now: () => now },
+        window, document, location, performance: { now: () => now }, Date: { now: () => now },
         requestAnimationFrame(fn) { stats.rafScheduled++; const id = ++rafSeq; rafs.set(id, fn); return id; },
         cancelAnimationFrame(id) { if (rafs.delete(id)) stats.rafCancelled++; },
         setTimeout(fn, delay) { const id = ++timerSeq; timers.set(id, { fn, at: now + (delay || 0) }); return id; },
@@ -378,8 +390,8 @@ test("infinite scroll performs bounded incremental scans without full-document r
   dom.drainFrame();
 
   assert.equal(logoLink.getAttribute("href"), "/feed/subscriptions");
-  assert.equal(dom.stats.docQSA, 2);
-  assert.equal(dom.stats.docQS, 1);
+  assert.equal(dom.stats.docQSA, 3);
+  assert.equal(dom.stats.docQS, 0);
   assert.equal(dom.stats.rafScheduled, 0, "rewriting own href should not self-trigger a rAF");
 
   const recShelves = [initialShelf];
@@ -402,8 +414,8 @@ test("infinite scroll performs bounded incremental scans without full-document r
   }
 
   // Zero full-document selector scans after startup; each shelf evaluated exactly once.
-  assert.equal(dom.stats.docQSA, 2);
-  assert.equal(dom.stats.docQS, 1);
+  assert.equal(dom.stats.docQSA, 3);
+  assert.equal(dom.stats.docQS, 0);
   assert.equal(dom.stats.shelfTitleQueries, recShelves.length + normalShelves.length);
   for (const s of recShelves) assert.equal(s.classList.contains("fix-yt-recommendation"), true);
   for (const s of normalShelves) assert.equal(s.classList.contains("fix-yt-recommendation"), false);
@@ -419,14 +431,15 @@ test("playback clock ticks, leaf captions, and unrelated attributes schedule zer
   const commentLink = make("a", { href: "/watch?v=1", text: "1:00" });
   const toggle = make("button", { class: "ytp-autonav-toggle-button", "aria-checked": "true" });
   toggle._onclick = el => el.setAttribute("aria-checked", "false");
-  doc.body.appendChild(make("ytd-watch-flexy", {}, [timeSpan, captions, menu, commentLink, toggle]));
+  doc.body.appendChild(make("ytd-watch-flexy", {}, [timeSpan, captions, menu, commentLink, make("div", { id: "movie_player" }, [toggle])]));
 
   dom.start();
   dom.drainFrame();
   assert.equal(toggle.getAttribute("aria-checked"), "false");
   assert.equal(dom.stats.autoplayClicks, 1);
   assert.equal(dom.stats.rafScheduled, 0, "clicking autoplay should not self-trigger a rAF");
-  // Let the single 501ms post-click verification settle and confirm autoplay stays off.
+  // Synchronous success needs no verification timer.
+  assert.equal(dom.pendingTimers(), 0);
   dom.advance(600);
   dom.drainFrame();
   assert.equal(dom.pendingTimers(), 0);
@@ -445,7 +458,7 @@ test("playback clock ticks, leaf captions, and unrelated attributes schedule zer
   }
 
   assert.equal(dom.stats.rafScheduled, rafsAfterSettle);
-  assert.equal(dom.stats.docQSA, 2);
+  assert.equal(dom.stats.docQSA, 3);
   assert.equal(dom.stats.docQS, docQSAfterSettle);
 });
 
@@ -500,7 +513,7 @@ test("dynamic shelf title edits, removals, late headers, and reused browse conta
   assert.equal(lateShelf.classList.contains("fix-yt-recommendation"), false);
 
   // All incremental shelf updates happened without a single full-document rescan.
-  assert.equal(dom.stats.docQSA, 2);
+  assert.equal(dom.stats.docQSA, 3);
 
   // 5. Reused ytd-browse changing page-subtype to "channels" clears stale hidden class on navigation.
   browse.setAttribute("page-subtype", "channels");
@@ -548,7 +561,7 @@ test("dynamic navigation link insertions and href resets respect container scopi
   dom.drainFrame();
   assert.equal(descLink.getAttribute("href"), "/");
   assert.equal(dom.stats.rafScheduled, rafsBefore);
-  assert.equal(dom.stats.docQSA, 2);
+  assert.equal(dom.stats.docQSA, 3);
 });
 
 test("dynamic autoplay re-enables and rate-limited retries avoid full-document queries", () => {
@@ -556,11 +569,11 @@ test("dynamic autoplay re-enables and rate-limited retries avoid full-document q
   const { document: doc, make } = dom;
   const toggle = make("button", { class: "ytp-autonav-toggle-button", "aria-checked": "false" });
   toggle._onclick = el => el.setAttribute("aria-checked", "false");
-  doc.body.appendChild(make("ytd-watch-flexy", {}, [toggle]));
+  doc.body.appendChild(make("ytd-watch-flexy", {}, [make("div", { id: "movie_player" }, [toggle])]));
 
   dom.start();
   dom.drainFrame();
-  assert.equal(dom.stats.docQS, 1);
+  assert.equal(dom.stats.docQS, 0);
   assert.equal(dom.stats.autoplayClicks, 0);
 
   // First re-enable clicks immediately on rAF without extra document.querySelector.
@@ -568,9 +581,9 @@ test("dynamic autoplay re-enables and rate-limited retries avoid full-document q
   dom.drainFrame();
   assert.equal(toggle.getAttribute("aria-checked"), "false");
   assert.equal(dom.stats.autoplayClicks, 1);
-  assert.equal(dom.stats.docQS, 1);
+  assert.equal(dom.stats.docQS, 0);
 
-  // Second re-enable within 500ms is rate-limited by the armed 501ms timer, then clicked on retry.
+  // A second re-enable inside the cooldown arms a timer for this control only.
   toggle.setAttribute("aria-checked", "true");
   dom.drainFrame();
   assert.equal(dom.stats.autoplayClicks, 1);
@@ -580,8 +593,9 @@ test("dynamic autoplay re-enables and rate-limited retries avoid full-document q
   dom.drainFrame();
   assert.equal(toggle.getAttribute("aria-checked"), "false");
   assert.equal(dom.stats.autoplayClicks, 2);
-  assert.equal(dom.stats.docQSA, 2, "a successful click does not require enumerating controls");
-  // One verification query on retry, then settles cleanly with no further timers.
+  assert.equal(dom.stats.docQSA, 3, "retries do not enumerate controls again");
+  // A successful click cancels retries immediately.
+  assert.equal(dom.pendingTimers(), 0);
   dom.advance(600);
   dom.drainFrame();
   assert.equal(dom.pendingTimers(), 0);
@@ -593,7 +607,7 @@ test("SPA navigation cancels pending rAF and redirects cancel pending autoplay r
   const { document: doc, make } = dom;
   const toggle = make("button", { class: "ytp-autonav-toggle-button", "aria-checked": "true" });
   // Simulate YouTube keeping aria-checked="true" briefly so retry timer gets armed.
-  doc.body.appendChild(make("ytd-watch-flexy", {}, [toggle]));
+  doc.body.appendChild(make("ytd-watch-flexy", {}, [make("div", { id: "movie_player" }, [toggle])]));
 
   dom.start();
   dom.drainFrame();
@@ -647,7 +661,7 @@ test("autoplay is re-clicked when the player ignores the first click", () => {
   const toggle = dom.make("button", { class: "ytp-autonav-toggle-button", "aria-checked": "true" });
   let clicks = 0;
   toggle._onclick = el => { if (++clicks > 1) el.setAttribute("aria-checked", "false"); };
-  dom.document.body.appendChild(toggle);
+  mountPlayer(dom, [toggle]);
   dom.start();
   dom.drainFrame();
   assert.equal(toggle.getAttribute("aria-checked"), "true");
@@ -668,7 +682,7 @@ test("every active autoplay toggle is switched off", () => {
   dom.start();
   const toggles = [1, 2].map(() => dom.make("button", { class: "ytp-autonav-toggle-button", "aria-checked": "true" }));
   for (const t of toggles) t._onclick = el => el.setAttribute("aria-checked", "false");
-  dom.document.body.appendChild(dom.make("div", {}, toggles));
+  mountPlayer(dom, toggles);
   dom.drainFrame();
   dom.advance(600);
   dom.drainFrame();
@@ -678,46 +692,178 @@ test("every active autoplay toggle is switched off", () => {
   assert.equal(dom.pendingTimers(), 0);
 });
 
-test("unresponsive cached controls cannot starve a newly mounted player", () => {
+function mountPlayer(dom, controls, attrs = {}) {
+  const player = dom.make("div", { id: "movie_player" }, controls);
+  dom.document.body.appendChild(dom.make("ytd-watch-flexy", attrs, [player]));
+  return player;
+}
+
+function makeToggle(dom, checked = "true") {
+  return dom.make("button", { class: "ytp-autonav-toggle-button", "aria-checked": checked });
+}
+
+test("unresponsive controls cannot delay a newly mounted player or bypass their own cooldown", () => {
   const dom = createDOMHarness("/watch");
-  const { document: doc, make } = dom;
-  const button = () => make("button", { class: "ytp-autonav-toggle-button", "aria-checked": "true" });
-  const old = [button(), button()];
-  const current = button();
+  const old = [makeToggle(dom), makeToggle(dom)];
+  const player = mountPlayer(dom, old);
+  const current = makeToggle(dom);
   const clicks = [];
-  old.forEach((toggle, i) => {
-    toggle._onclick = () => clicks.push(i); // Still mounted but no longer responds.
-    doc.body.appendChild(toggle);
-  });
+  old.forEach((toggle, i) => { toggle._onclick = () => clicks.push(i); });
   current._onclick = el => {
     clicks.push("current");
     el.setAttribute("aria-checked", "false");
   };
   dom.start();
-  doc.body.appendChild(current);
+  assert.deepEqual(clicks, [0, 1]);
+  assert.equal(dom.pendingTimers(), 1);
+  mountPlayer(dom, [current]);
   dom.flushObservers();
-  doc.dispatchEvent("yt-page-data-updated");
-  doc.dispatchEvent("yt-navigate-finish");
+  dom.document.dispatchEvent("yt-page-data-updated");
+  dom.document.dispatchEvent("yt-navigate-finish");
   dom.window.dispatchEvent("popstate");
   dom.drainFrame();
-  assert.deepEqual(clicks, [0]);
-  for (let i = 1; i <= 2; i++) {
-    dom.advance(500);
-    dom.drainFrame();
-    assert.equal(clicks.length, i);
-    dom.advance(1);
-    dom.drainFrame();
-  }
   assert.deepEqual(clicks, [0, 1, "current"]);
   assert.equal(current.getAttribute("aria-checked"), "false");
-
-  // Once the old players disappear, the pending verification should stop.
-  for (const toggle of old) doc.body.removeChild(toggle);
-  dom.advance(501);
+  dom.advance(500);
+  dom.drainFrame();
+  assert.equal(clicks.length, 3);
+  dom.advance(1);
+  dom.drainFrame();
+  assert.deepEqual(clicks, [0, 1, "current", 0, 1]);
+  for (const toggle of old) player.removeChild(toggle);
   dom.drainFrame();
   assert.equal(dom.pendingTimers(), 0);
+  dom.advance(501);
+  dom.drainFrame();
   assert.equal(dom.pendingRafs(), 0);
+  assert.equal(dom.stats.autoplayClicks, 5);
+});
+
+test("inline previews and hidden or disabled watch controls wait without polling", () => {
+  const dom = createDOMHarness("/watch");
+  const preview = makeToggle(dom);
+  dom.document.body.appendChild(preview);
+  const hidden = makeToggle(dom);
+  const player = mountPlayer(dom, [hidden], { hidden: "" });
+  const active = makeToggle(dom);
+  active._onclick = el => el.setAttribute("aria-checked", "false");
+  const disabled = dom.make("div", { "aria-disabled": "true" }, [active]);
+  mountPlayer(dom, [disabled]);
+  dom.start();
+  assert.equal(dom.stats.autoplayClicks, 0);
+  assert.equal(dom.pendingTimers(), 0);
+  const before = dom.stats.rafScheduled;
+  for (let i = 0; i < 300; i++) {
+    preview.setAttribute("aria-hidden", String(i % 2 === 0));
+    preview.setAttribute("aria-checked", "true");
+    dom.drainFrame();
+  }
+  assert.equal(dom.stats.rafScheduled, before);
+  disabled.removeAttribute("aria-disabled");
+  dom.drainFrame();
+  assert.equal(active.getAttribute("aria-checked"), "false");
+  assert.equal(dom.stats.autoplayClicks, 1);
+  assert.equal(dom.pendingTimers(), 0);
+  hidden.setAttribute("disabled", "");
+  player.parentElement.removeAttribute("hidden");
+  dom.drainFrame();
+  assert.equal(dom.pendingTimers(), 0);
+  hidden.removeAttribute("disabled");
+  dom.drainFrame();
+  assert.equal(dom.pendingTimers(), 1);
+  assert.equal(dom.stats.autoplayClicks, 2);
+  player.setAttribute("aria-hidden", "true");
+  dom.drainFrame();
+  assert.equal(dom.pendingTimers(), 0);
+  dom.advance(800);
+  dom.drainFrame();
+  assert.equal(dom.stats.autoplayClicks, 2);
+  assert.equal(dom.stats.docQSA, 3);
+  assert.equal(dom.stats.docQS, 0);
+});
+
+test("an inner button owns its checked state and a legacy wrapper takes over on removal", () => {
+  const dom = createDOMHarness("/watch");
+  const inner = makeToggle(dom, "false");
+  const wrapper = dom.make("div", {
+    class: "ytp-autonav-toggle-button-container", "aria-checked": "true",
+  }, [inner]);
+  const clicks = [];
+  wrapper._onclick = el => { clicks.push("wrapper"); el.setAttribute("aria-checked", "false"); };
+  inner._onclick = el => { clicks.push("inner"); el.setAttribute("aria-checked", "false"); };
+  mountPlayer(dom, [wrapper]);
+  dom.start();
+  assert.deepEqual(clicks, []);
+  assert.equal(dom.pendingTimers(), 0);
+  inner.setAttribute("aria-checked", "true");
+  dom.drainFrame();
+  assert.deepEqual(clicks, ["inner"]);
+  assert.equal(dom.pendingTimers(), 0);
+  wrapper.removeChild(inner);
+  dom.drainFrame();
+  assert.deepEqual(clicks, ["inner", "wrapper"]);
+  assert.equal(dom.pendingTimers(), 0);
+});
+
+test("moving a watch toggle into a preview drops retries without full rescans", () => {
+  const dom = createDOMHarness("/watch");
+  const toggle = makeToggle(dom);
+  const player = mountPlayer(dom, [toggle]);
+  dom.start();
+  assert.equal(dom.pendingTimers(), 1);
+  dom.document.body.appendChild(player);
+  dom.drainFrame();
+  assert.equal(dom.pendingTimers(), 0);
+  dom.advance(2000);
+  dom.drainFrame();
+  assert.equal(dom.stats.autoplayClicks, 1);
+  assert.equal(dom.stats.docQSA, 3);
+});
+
+test("a synchronously replaced control is discovered on the first click", () => {
+  const dom = createDOMHarness("/watch");
+  const first = makeToggle(dom);
+  const replacement = makeToggle(dom);
+  replacement._onclick = el => el.setAttribute("aria-checked", "false");
+  const player = mountPlayer(dom, [first]);
+  first._onclick = el => {
+    player.removeChild(el);
+    player.appendChild(replacement);
+  };
+  dom.start();
+  dom.drainFrame();
+  assert.equal(replacement.getAttribute("aria-checked"), "false");
+  assert.equal(dom.stats.autoplayClicks, 2);
+  assert.equal(dom.pendingTimers(), 0);
+});
+
+test("page hide releases pending work and page restore observes the current player once", () => {
+  const dom = createDOMHarness("/watch");
+  const first = makeToggle(dom);
+  const player = mountPlayer(dom, [first]);
+  dom.start();
+  dom.document.dispatchEvent("yt-page-data-updated");
+  assert.equal(dom.pendingTimers(), 1);
+  dom.window.dispatchEvent("pagehide");
+  assert.equal(dom.pendingRafs(), 0);
+  assert.equal(dom.pendingTimers(), 0);
+  player.removeChild(first);
+  const next = makeToggle(dom);
+  next._onclick = el => el.setAttribute("aria-checked", "false");
+  player.appendChild(next);
+  dom.document.dispatchEvent("yt-navigate-finish");
+  dom.drainFrame();
+  assert.equal(dom.stats.autoplayClicks, 1);
+  dom.window.dispatchEvent("pageshow");
+  dom.window.dispatchEvent("pageshow");
+  dom.drainFrame();
+  assert.equal(dom.stats.autoplayClicks, 2);
+  assert.equal(dom.stats.docQSA, 6);
+  dom.advance(501);
+  next.setAttribute("aria-checked", "true");
+  dom.drainFrame();
   assert.equal(dom.stats.autoplayClicks, 3);
+  assert.equal(dom.pendingTimers(), 0);
 });
 
 test("repeated subtype changes scan only the reused browse subtree", () => {
@@ -836,6 +982,6 @@ test("nested captions perform scoped subtree scans without full-document rescans
     ]));
     dom.drainFrame();
   }
-  assert.equal(dom.stats.docQSA, 2);
-  assert.equal(dom.stats.docQS, 1);
+  assert.equal(dom.stats.docQSA, 3);
+  assert.equal(dom.stats.docQS, 0);
 });

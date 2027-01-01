@@ -17,10 +17,14 @@
     'ytd-browse[page-subtype="subscriptions"] ytd-rich-shelf-renderer';
   // Include hidden shelves that a reused container has moved out of scope.
   const SHELVES_TO_CHECK = SHELVES + ", .fix-yt-recommendation";
-  // aria-checked is normally on the inner button, not its container.
+  // Inline previews share the toggle classes with the full player.
+  const WRAPPER = ".ytp-autonav-toggle-button-container";
+  const INNER_STATE = ".ytp-autonav-toggle-button[aria-checked]";
   const AUTOPLAY_ON =
-    '.ytp-autonav-toggle-button[aria-checked="true"], ' +
-    '.ytp-autonav-toggle-button-container[aria-checked="true"]';
+    'ytd-watch-flexy #movie_player .ytp-autonav-toggle-button[aria-checked="true"], ' +
+    'ytd-watch-flexy #movie_player .ytp-autonav-toggle-button-container[aria-checked="true"]';
+  const INACTIVE = '[hidden], [aria-hidden="true"], [disabled], [aria-disabled="true"]';
+  const RETRY_MS = 501;
   const ANY = [NAV_LINKS, SHELVES_TO_CHECK, AUTOPLAY_ON].join(", ");
   const HOME = "/feed/subscriptions";
   const SHORTS_RE = /^\/shorts\/([a-zA-Z0-9_-]+)(?:\/|$)/;
@@ -29,9 +33,11 @@
   let rafId = null;
   let fullClean = false;
   let checkAutoplay = false;
-  let autoplayHint = null;
+  let suspended = false;
   let autoplayTimer = null;
-  let attempted = new WeakSet();
+  let retryAt = Infinity;
+  const nextClick = new WeakMap();
+  const checked = new Set();
   const dirtyRoots = new Set();
   const changedShelves = new Set();
 
@@ -69,7 +75,7 @@
 
   function noteAutoplay(toggle) {
     checkAutoplay = true;
-    if (!autoplayHint) autoplayHint = toggle;
+    checked.add(toggle);
   }
 
   // Selectors match against the whole document, so ancestors outside root count.
@@ -77,63 +83,67 @@
     if (root === document) {
       document.querySelectorAll(NAV_LINKS).forEach(cleanLink);
       document.querySelectorAll(SHELVES_TO_CHECK).forEach((shelf) => changedShelves.add(shelf));
-      if (!checkAutoplay) {
-        const toggle = document.querySelector(AUTOPLAY_ON);
-        if (toggle) noteAutoplay(toggle);
-      }
+      checked.clear();
+      checkAutoplay = true;
+      document.querySelectorAll(AUTOPLAY_ON).forEach(noteAutoplay);
       return;
     }
     if (root.matches(NAV_LINKS)) cleanLink(root);
     if (root.matches(SHELVES_TO_CHECK)) changedShelves.add(root);
-    if (!checkAutoplay && root.matches(AUTOPLAY_ON)) noteAutoplay(root);
+    if (root.matches(AUTOPLAY_ON)) noteAutoplay(root);
     if (root.firstElementChild) {
       const matches = root.querySelectorAll(ANY);
       for (let i = 0; i < matches.length; i++) {
         const el = matches[i];
         if (el.matches(NAV_LINKS)) cleanLink(el);
         if (el.matches(SHELVES_TO_CHECK)) changedShelves.add(el);
-        if (!checkAutoplay && el.matches(AUTOPLAY_ON)) noteAutoplay(el);
+        if (el.matches(AUTOPLAY_ON)) noteAutoplay(el);
       }
     }
   }
 
-  // A cached player can stay checked and ignore every click. Try the
-  // other active controls before retrying it, without retaining old players.
-  function nextControl(first) {
-    if (attempted.has(first)) {
-      for (const toggle of document.querySelectorAll(AUTOPLAY_ON)) {
-        if (!attempted.has(toggle)) return toggle;
-      }
-      attempted = new WeakSet();
-    }
-    return first;
-  }
-
-  // Click, then re-check every 501 ms until YouTube reports autoplay off.
-  function disableAutoplay() {
-    checkAutoplay = false;
-    const hint = autoplayHint;
-    autoplayHint = null;
-    if (autoplayTimer !== null) return;
-    const first =
-      hint &&
-      hint.isConnected !== false &&
-      (typeof hint.matches !== "function" || hint.matches(AUTOPLAY_ON))
-        ? hint
-        : document.querySelector(AUTOPLAY_ON);
-    if (!first) {
-      attempted = new WeakSet();
-      return;
-    }
-    const toggle = nextControl(first);
+  function setRetry(when) {
+    if (retryAt === when) return;
+    if (autoplayTimer !== null) clearTimeout(autoplayTimer);
+    autoplayTimer = null;
+    retryAt = when;
+    if (when === Infinity) return;
     autoplayTimer = setTimeout(() => {
       autoplayTimer = null;
+      retryAt = Infinity;
       checkAutoplay = true;
       schedule();
-    }, 501);
-    toggle.click();
-    // A successful synchronous click needs no extra search on re-enable.
-    if (toggle.matches?.(AUTOPLAY_ON)) attempted.add(toggle);
+    }, Math.max(0, when - performance.now()));
+  }
+
+  // Each player has its own cooldown. One timer wakes up only when a
+  // still-active control was left on. Disabled players wait for a mutation.
+  function disableAutoplay() {
+    checkAutoplay = false;
+    let retry = Infinity;
+    for (const toggle of checked) {
+      if (toggle.isConnected === false || !toggle.matches(AUTOPLAY_ON)) {
+        checked.delete(toggle);
+        continue;
+      }
+      if (toggle.closest(INACTIVE)) continue;
+      // A stale container can still say "on" when its button is off.
+      if (toggle.matches(WRAPPER) && toggle.querySelector(INNER_STATE)) continue;
+      const now = performance.now();
+      let due = nextClick.get(toggle) ?? 0;
+      if (now >= due) {
+        due = now + RETRY_MS;
+        nextClick.set(toggle, due);
+        toggle.click();
+        if (toggle.isConnected === false || !toggle.matches(AUTOPLAY_ON)) {
+          checked.delete(toggle);
+          continue;
+        }
+        if (toggle.closest(INACTIVE)) continue;
+      }
+      retry = Math.min(retry, due);
+    }
+    setRetry(retry);
   }
 
   function hasDirtyAncestor(node) {
@@ -141,21 +151,19 @@
     return false;
   }
 
+  function discardWork() {
+    fullClean = false;
+    checkAutoplay = false;
+    checked.clear();
+    setRetry(Infinity);
+    dirtyRoots.clear();
+    changedShelves.clear();
+  }
+
   function clean() {
     scheduled = false;
     rafId = null;
-    if (redirect()) {
-      fullClean = false;
-      checkAutoplay = false;
-      autoplayHint = null;
-      dirtyRoots.clear();
-      changedShelves.clear();
-      if (autoplayTimer !== null) {
-        if (typeof clearTimeout === "function") clearTimeout(autoplayTimer);
-        autoplayTimer = null;
-      }
-      return;
-    }
+    if (redirect()) return discardWork();
     if (fullClean) {
       scan(document);
     } else {
@@ -170,7 +178,7 @@
     if (checkAutoplay) disableAutoplay();
   }
 
-  function cleanPage() {
+  function cancelFrame() {
     if (scheduled) {
       scheduled = false;
       if (rafId !== null && typeof cancelAnimationFrame === "function") {
@@ -178,12 +186,17 @@
       }
       rafId = null;
     }
+  }
+
+  function cleanPage() {
+    if (suspended) return;
+    cancelFrame();
     fullClean = true;
     clean();
   }
 
   function schedule() {
-    if (scheduled) return;
+    if (scheduled || suspended) return;
     scheduled = true;
     rafId = requestAnimationFrame(clean);
   }
@@ -193,11 +206,24 @@
     schedule();
   }
 
+  // A removed player can also have been moved into a preview in this batch.
+  // Text changes (including the playback clock) cannot move a control.
+  function removedControl(target, removedNodes) {
+    for (let i = 0; i < removedNodes.length; i++) {
+      const node = removedNodes[i];
+      if (node.nodeType !== 1) continue;
+      for (const toggle of checked) {
+        if (!toggle.isConnected || node.contains(toggle) || toggle.contains(target)) return true;
+      }
+    }
+    return false;
+  }
+
   function onMutations(records) {
     if (!Array.isArray(records) || redirectTarget()) return scheduleFull();
     if (fullClean && scheduled) return;
     for (let i = 0; i < records.length; i++) {
-      const { type, target, attributeName, addedNodes } = records[i];
+      const { type, target, attributeName, addedNodes, removedNodes } = records[i];
       if (attributeName === "page-subtype") {
         // Only descendants of this browse view can enter or leave shelf scope.
         if (target.matches("ytd-browse")) dirtyRoots.add(target);
@@ -208,7 +234,24 @@
         }
       } else if (attributeName === "aria-checked") {
         if (target.matches(AUTOPLAY_ON)) noteAutoplay(target);
+        else if (checked.delete(target)) checkAutoplay = true;
+        // If the inner state was removed, a legacy wrapper can take over.
+        if (target.matches(".ytp-autonav-toggle-button") && !target.hasAttribute("aria-checked")) {
+          const wrapper = target.closest(WRAPPER);
+          if (checked.has(wrapper)) checkAutoplay = true;
+        }
+      } else if (type === "attributes") {
+        // Readiness changes elsewhere (menus, captions, etc.) do no work.
+        for (const toggle of checked) {
+          if (target.contains(toggle)) {
+            checkAutoplay = true;
+            break;
+          }
+        }
       } else {
+        if (!checkAutoplay && checked.size && removedNodes?.length && removedControl(target, removedNodes)) {
+          checkAutoplay = true;
+        }
         const element = type === "characterData" ? target.parentElement : target;
         if (element && typeof element.closest === "function") {
           for (
@@ -233,10 +276,28 @@
   }
 
   function start() {
-    cleanPage();
-    new MutationObserver(onMutations).observe(document.documentElement, {
-      childList: true, subtree: true, characterData: true, attributes: true,
-      attributeFilter: ["aria-checked", "href", "page-subtype"],
+    const observer = new MutationObserver(onMutations);
+    function attach() {
+      // The initial click can synchronously replace its player.
+      observer.observe(document.documentElement, {
+        childList: true, subtree: true, characterData: true, attributes: true,
+        attributeFilter: [
+          "aria-checked", "href", "page-subtype", "hidden", "aria-hidden", "disabled", "aria-disabled",
+        ],
+      });
+      cleanPage();
+    }
+    attach();
+    window.addEventListener("pagehide", () => {
+      suspended = true;
+      observer.disconnect();
+      cancelFrame();
+      discardWork();
+    });
+    window.addEventListener("pageshow", () => {
+      if (!suspended) return;
+      suspended = false;
+      attach();
     });
     document.addEventListener("yt-navigate-finish", cleanPage);
     document.addEventListener("yt-page-data-updated", scheduleFull);

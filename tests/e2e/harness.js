@@ -19,8 +19,8 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>YouTube fixture</title
 <ytd-guide-entry-renderer id="nav-shorts"><a title="Shorts">Shorts</a></ytd-guide-entry-renderer>
 <ytd-video-renderer id="ordinary"><a href="/watch?v=ordinary">Video</a></ytd-video-renderer>
 <ytd-video-renderer id="short"><a href="/shorts/Ab_c-D12345">Short</a></ytd-video-renderer>
-<ytd-watch-flexy><div id="secondary"><div id="related">Up next</div></div></ytd-watch-flexy>
-<div class="ytp-autonav-toggle-button-container"><button class="ytp-autonav-toggle-button" aria-checked="true">Autoplay</button></div>
+<ytd-watch-flexy><div id="secondary"><div id="related">Up next</div></div><div id="movie_player">
+<div class="ytp-autonav-toggle-button-container"><button class="ytp-autonav-toggle-button" aria-checked="true">Autoplay</button></div></div></ytd-watch-flexy>
 <script>document.querySelector(".ytp-autonav-toggle-button").onclick = e => e.target.setAttribute("aria-checked", "false");</script>`;
 
 function certificate(dir) {

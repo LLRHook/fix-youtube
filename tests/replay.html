@@ -8,13 +8,13 @@
 <ytd-browse page-subtype="channels">
   <ytd-rich-shelf-renderer><span id="title">For you</span></ytd-rich-shelf-renderer>
 </ytd-browse>
-<ytd-watch-flexy></ytd-watch-flexy>
+<ytd-watch-flexy><div id="movie_player"></div></ytd-watch-flexy>
 <script>
   // Keep search results mounted as a single-page app moves between views.
   const search = document.querySelector("ytd-search");
   const browse = document.querySelector("ytd-browse");
   const shelf = browse.firstElementChild;
-  const player = document.querySelector("ytd-watch-flexy");
+  const player = document.querySelector("#movie_player");
   search.innerHTML = '<ytd-shelf-renderer><span id="title">Latest uploads</span></ytd-shelf-renderer>'.repeat(48);
 </script>
 <script src="../content.js"></script>
@@ -59,11 +59,9 @@
   check("No full-document queries during subtype changes", documentQueries === 0);
   check("Cached search shelves are not read again", unrelatedReads === 0);
 
-  // Two obsolete controls ignore clicks. The new player must get a turn
-  // even if the app reuses the watch view before the retry fires.
+  // A replacement must take effect immediately even if two older controls
+  // ignore clicks. Repeated navigation cannot reset their own cooldowns.
   const clicks = [];
-  let thirdClick;
-  const attempted = new Promise(resolve => { thirdClick = resolve; });
   function mount(name) {
     const button = document.createElement("button");
     button.className = "ytp-autonav-toggle-button";
@@ -71,7 +69,6 @@
     button.onclick = () => {
       clicks.push(name);
       if (name === "current") button.setAttribute("aria-checked", "false");
-      if (clicks.length === 3) thirdClick();
     };
     player.appendChild(button);
     return button;
@@ -82,13 +79,19 @@
   const current = mount("current");
   navigate();
   window.dispatchEvent(new Event("popstate"));
-  check("Rapid navigation preserves the click cooldown", clicks.length === 1);
-  // Report a failure even if a regression prevents the next retry entirely.
-  const timeout = setTimeout(thirdClick, 5000);
-  await attempted;
-  clearTimeout(timeout);
-  check("All three controls get a turn", new Set(clicks).size === 3);
-  check("Current player has autoplay off", current.getAttribute("aria-checked") === "false");
+  check("The current control receives an immediate click", current.getAttribute("aria-checked") === "false");
+  check("Rapid navigation honours each cooldown", clicks.join(",") === "old,cached,current");
+  player.parentElement.hidden = true;
+  const preview = document.createElement("button");
+  preview.className = "ytp-autonav-toggle-button";
+  preview.setAttribute("aria-checked", "true");
+  preview.onclick = () => clicks.push("preview");
+  document.body.appendChild(preview);
+  await new Promise(resolve => setTimeout(resolve, 650));
+  check("Hidden players and inline previews stay untouched", clicks.join(",") === "old,cached,current");
+  player.parentElement.hidden = false;
+  await frame();
+  check("Restored controls resume after their cooldown", clicks.join(",") === "old,cached,current,old,cached");
   player.replaceChildren();
   await frame();
   window.replayStats = { documentQueries, unrelatedReads, correct, clicks };
