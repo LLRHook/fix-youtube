@@ -31,7 +31,8 @@
   let checkAutoplay = false;
   let autoplayHint = null;
   let autoplayTimer = null;
-  const addedRoots = new Set();
+  let attempted = new WeakSet();
+  const dirtyRoots = new Set();
   const changedShelves = new Set();
 
   function redirectTarget() {
@@ -96,29 +97,47 @@
     }
   }
 
+  // A cached player can stay checked and ignore every click. Try the
+  // other active controls before retrying it, without retaining old players.
+  function nextControl(first) {
+    if (attempted.has(first)) {
+      for (const toggle of document.querySelectorAll(AUTOPLAY_ON)) {
+        if (!attempted.has(toggle)) return toggle;
+      }
+      attempted = new WeakSet();
+    }
+    return first;
+  }
+
   // Click, then re-check every 501 ms until YouTube reports autoplay off.
   function disableAutoplay() {
     checkAutoplay = false;
     const hint = autoplayHint;
     autoplayHint = null;
     if (autoplayTimer !== null) return;
-    const toggle =
+    const first =
       hint &&
       hint.isConnected !== false &&
       (typeof hint.matches !== "function" || hint.matches(AUTOPLAY_ON))
         ? hint
         : document.querySelector(AUTOPLAY_ON);
-    if (!toggle) return;
+    if (!first) {
+      attempted = new WeakSet();
+      return;
+    }
+    const toggle = nextControl(first);
     autoplayTimer = setTimeout(() => {
       autoplayTimer = null;
       checkAutoplay = true;
       schedule();
     }, 501);
     toggle.click();
+    // A successful synchronous click needs no extra search on re-enable.
+    if (toggle.matches?.(AUTOPLAY_ON)) attempted.add(toggle);
   }
 
-  function hasAddedAncestor(node) {
-    for (let p = node.parentElement; p; p = p.parentElement) if (addedRoots.has(p)) return true;
+  function hasDirtyAncestor(node) {
+    for (let p = node.parentElement; p; p = p.parentElement) if (dirtyRoots.has(p)) return true;
     return false;
   }
 
@@ -129,7 +148,7 @@
       fullClean = false;
       checkAutoplay = false;
       autoplayHint = null;
-      addedRoots.clear();
+      dirtyRoots.clear();
       changedShelves.clear();
       if (autoplayTimer !== null) {
         if (typeof clearTimeout === "function") clearTimeout(autoplayTimer);
@@ -140,13 +159,13 @@
     if (fullClean) {
       scan(document);
     } else {
-      for (const root of addedRoots) {
-        if (root.isConnected !== false && !hasAddedAncestor(root)) scan(root);
+      for (const root of dirtyRoots) {
+        if (root.isConnected !== false && !hasDirtyAncestor(root)) scan(root);
       }
     }
     changedShelves.forEach(cleanShelf);
     fullClean = false;
-    addedRoots.clear();
+    dirtyRoots.clear();
     changedShelves.clear();
     if (checkAutoplay) disableAutoplay();
   }
@@ -179,11 +198,13 @@
     if (fullClean && scheduled) return;
     for (let i = 0; i < records.length; i++) {
       const { type, target, attributeName, addedNodes } = records[i];
-      if (attributeName === "page-subtype") return scheduleFull();
-      if (attributeName === "href") {
+      if (attributeName === "page-subtype") {
+        // Only descendants of this browse view can enter or leave shelf scope.
+        if (target.matches("ytd-browse")) dirtyRoots.add(target);
+      } else if (attributeName === "href") {
         // Defer to the next frame: writing here could loop with a page observer.
         if (target.getAttribute("href") !== HOME && target.matches(NAV_LINKS)) {
-          addedRoots.add(target);
+          dirtyRoots.add(target);
         }
       } else if (attributeName === "aria-checked") {
         if (target.matches(AUTOPLAY_ON)) noteAutoplay(target);
@@ -202,13 +223,13 @@
           for (let j = 0; j < addedNodes.length; j++) {
             const node = addedNodes[j];
             if (node.nodeType === 1 && (node.firstElementChild || node.matches(ANY))) {
-              addedRoots.add(node);
+              dirtyRoots.add(node);
             }
           }
         }
       }
     }
-    if (checkAutoplay || addedRoots.size || changedShelves.size) schedule();
+    if (checkAutoplay || dirtyRoots.size || changedShelves.size) schedule();
   }
 
   function start() {

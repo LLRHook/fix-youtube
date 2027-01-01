@@ -33,13 +33,15 @@ for (const name of BROWSERS) {
     const id = await browser.installExtension(path.join(h.root, "dist-" + name));
     const page = await browser.newPage();
 
-    await t.test("DOM/CSS regression fixture passes", async () => {
-      await page.goto(pathToFileURL(path.join(h.root, "tests/browser.html")).href);
-      await page.waitForFunction(() => window.testResults, { timeout: 10000 });
-      const results = await page.evaluate(() => window.testResults);
-      assert.ok(results.length > 0);
-      assert.deepEqual(results.filter(result => !result.pass).map(result => result.name), []);
-    });
+    for (const fixture of ["browser.html", "replay.html"]) {
+      await t.test("DOM/CSS regression fixture passes: " + fixture, async () => {
+        await page.goto(pathToFileURL(path.join(h.root, "tests", fixture)).href);
+        await page.waitForFunction(() => window.testResults, { timeout: 10000 });
+        const results = await page.evaluate(() => window.testResults);
+        assert.ok(results.length > 0);
+        assert.deepEqual(results.filter(result => !result.pass).map(result => result.name), []);
+      });
+    }
 
     await t.test("Home opens Subscriptions before YouTube is requested", async () => {
       for (const url of ["https://www.youtube.com/", "https://www.youtube.com/?app=desktop", "https://youtube.com/"]) {

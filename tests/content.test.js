@@ -580,6 +580,7 @@ test("dynamic autoplay re-enables and rate-limited retries avoid full-document q
   dom.drainFrame();
   assert.equal(toggle.getAttribute("aria-checked"), "false");
   assert.equal(dom.stats.autoplayClicks, 2);
+  assert.equal(dom.stats.docQSA, 2, "a successful click does not require enumerating controls");
   // One verification query on retry, then settles cleanly with no further timers.
   dom.advance(600);
   dom.drainFrame();
@@ -675,6 +676,75 @@ test("every active autoplay toggle is switched off", () => {
   dom.advance(600);
   dom.drainFrame();
   assert.equal(dom.pendingTimers(), 0);
+});
+
+test("unresponsive cached controls cannot starve a newly mounted player", () => {
+  const dom = createDOMHarness("/watch");
+  const { document: doc, make } = dom;
+  const button = () => make("button", { class: "ytp-autonav-toggle-button", "aria-checked": "true" });
+  const old = [button(), button()];
+  const current = button();
+  const clicks = [];
+  old.forEach((toggle, i) => {
+    toggle._onclick = () => clicks.push(i); // Still mounted but no longer responds.
+    doc.body.appendChild(toggle);
+  });
+  current._onclick = el => {
+    clicks.push("current");
+    el.setAttribute("aria-checked", "false");
+  };
+  dom.start();
+  doc.body.appendChild(current);
+  dom.flushObservers();
+  doc.dispatchEvent("yt-page-data-updated");
+  doc.dispatchEvent("yt-navigate-finish");
+  dom.window.dispatchEvent("popstate");
+  dom.drainFrame();
+  assert.deepEqual(clicks, [0]);
+  for (let i = 1; i <= 2; i++) {
+    dom.advance(500);
+    dom.drainFrame();
+    assert.equal(clicks.length, i);
+    dom.advance(1);
+    dom.drainFrame();
+  }
+  assert.deepEqual(clicks, [0, 1, "current"]);
+  assert.equal(current.getAttribute("aria-checked"), "false");
+
+  // Once the old players disappear, the pending verification should stop.
+  for (const toggle of old) doc.body.removeChild(toggle);
+  dom.advance(501);
+  dom.drainFrame();
+  assert.equal(dom.pendingTimers(), 0);
+  assert.equal(dom.pendingRafs(), 0);
+  assert.equal(dom.stats.autoplayClicks, 3);
+});
+
+test("repeated subtype changes scan only the reused browse subtree", () => {
+  const dom = createDOMHarness("/results");
+  const { document: doc, make } = dom;
+  const title = () => make("span", { id: "title", text: "For you" });
+  const search = make("ytd-search", {}, [make("ytd-shelf-renderer", {}, [title()])]);
+  const shelf = make("ytd-rich-shelf-renderer", {}, [title()]);
+  const browse = make("ytd-browse", {}, [shelf]);
+  doc.body.appendChild(search);
+  doc.body.appendChild(browse);
+  dom.start();
+  const before = { ...dom.stats };
+  for (let i = 0; i < 40; i++) {
+    const subscribed = i % 2 === 0;
+    browse.setAttribute("page-subtype", "pending");
+    browse.setAttribute("page-subtype", subscribed ? "subscriptions" : "channels");
+    dom.drainFrame();
+    assert.equal(shelf.classList.contains("fix-yt-recommendation"), subscribed);
+  }
+  assert.equal(dom.stats.docQSA, before.docQSA);
+  assert.equal(dom.stats.docQS, before.docQS);
+  assert.equal(dom.stats.shelfTitleQueries - before.shelfTitleQueries, 20);
+  assert.equal(dom.stats.rafScheduled - before.rafScheduled, 40);
+  search.setAttribute("page-subtype", "unrelated");
+  dom.flushObservers();
+  assert.equal(dom.pendingRafs(), 0);
 });
 
 test("page-subtype changes after navigation events re-evaluate shelves in both directions", () => {

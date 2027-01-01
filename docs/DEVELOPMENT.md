@@ -27,6 +27,12 @@ The tests also run the `tests/browser.html` DOM/CSS fixture in each browser. You
 
 The upgrade test builds the 0.2.0 release from Git history, so it needs a full clone.
 
+### Offline navigation replay
+
+Open [tests/replay.html](../tests/replay.html) directly from disk in Chrome or Firefox and keep the tab visible until its title reads **PASS**. It loads only the local content script and stylesheet. No installation, account, server, or media is needed. The installed-extension suite also opens this fixture in each browser.
+
+The replay keeps 48 search shelves mounted while a browse view switches between Subscriptions and a channel 24 times. Expect all 24 visibility checks to pass with zero document queries and zero reads of cached search shelves during those switches. Next it sends rapid navigation events with two unresponsive controls still mounted. The third click should reach the current player and switch autoplay off. Run `npm test` for the corresponding virtual-clock checks, including the 501 ms cooldown and timer cleanup.
+
 These tests supplement live YouTube testing. Before a release, load the built extension and follow the [browser smoke checks](../DISTRIBUTION.md#browser-smoke-checks). Record observed results and limitations in [VERIFICATION.md](VERIFICATION.md).
 
 ## File layout
