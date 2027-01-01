@@ -17,6 +17,8 @@
   <ytd-video-renderer id="cites-short"><a id="video-title" href="/watch?v=normal">Full length</a><a href="/shorts/example">Reference</a></ytd-video-renderer>
   <ytd-compact-video-renderer id="compact"><a id="thumbnail" href="/watch?v=normal">Ordinary</a><span><a href="/shorts/example">Reference</a></span></ytd-compact-video-renderer>
   <ytd-rich-item-renderer id="rich"><div><a id="thumbnail" href="/shorts/actual">Short</a></div></ytd-rich-item-renderer>
+  <ytd-rich-item-renderer id="rich-modern"><div id="content"><ytm-shorts-lockup-view-model-v2><ytm-shorts-lockup-view-model><a class="shortsLockupViewModelHostEndpoint" href="/shorts/grid">Grid Short</a></ytm-shorts-lockup-view-model></ytm-shorts-lockup-view-model-v2></div></ytd-rich-item-renderer>
+  <ytd-rich-item-renderer id="rich-video"><div id="content"><yt-lockup-view-model><a class="yt-lockup-view-model__content-image" href="/watch?v=grid">Grid video</a><a href="/shorts/example">Reference</a></yt-lockup-view-model></div></ytd-rich-item-renderer>
   <yt-lockup-view-model id="lockup"><a class="yt-lockup-view-model__content-image" href="/watch?v=main">Ordinary</a><a href="/shorts/example">Reference</a></yt-lockup-view-model>
   <yt-lockup-view-model id="lockup-short"><a class="yt-lockup-metadata-view-model__title" href="/shorts/actual">Short</a><span>Today</span></yt-lockup-view-model>
   <ytd-video-renderer id="short"><a href="/shorts/example">Short</a></ytd-video-renderer>
@@ -60,6 +62,8 @@ toggle.addEventListener("click", () => toggle.setAttribute("aria-checked", toggl
   check("Shorts title outside navigation remains visible", visible("#ordinary-shorts-title"));
   check("An ordinary video can cite a Short in its description", visible("#cites-short") && visible("#compact"));
   check("The thumbnail can identify a Short inside a rich card", !visible("#rich"));
+  check("A Short in a grid leaves no empty cell", !visible("#rich-modern"));
+  check("A grid video that cites a Short remains visible", visible("#rich-video"));
   check("Modern cards distinguish destinations from descriptions", visible("#lockup") && !visible("#lockup-short"));
   check("Shorts search result is hidden", !visible("#short"));
   check("Current desktop Shorts cards and their shelf are hidden", !visible("#modern-short") && !visible("#modern-shelf"));

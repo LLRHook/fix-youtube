@@ -17,6 +17,10 @@ ytd-guide-entry-renderer:has(a[title="Shorts" i]),
 ytd-mini-guide-entry-renderer:has(a[title="Shorts" i]),
 ytd-guide-entry-renderer:has(path[d^="m13.467 1.19-8 4.7"]),
 ytd-mini-guide-entry-renderer:has(path[d^="m13.467 1.19-8 4.7"]),
+/* Hide the whole grid cell, not just the Short inside it, or a gap remains. */
+ytd-rich-item-renderer:has(
+  yt-shorts-lockup-view-model, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2
+),
 /* Match the card destination so a Shorts reference in a full video's
    description or metadata cannot remove it. */
 :is(ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer, ytd-rich-item-renderer):has(
