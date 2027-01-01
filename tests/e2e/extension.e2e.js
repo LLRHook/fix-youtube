@@ -30,7 +30,7 @@ async function session(t, browser) {
 for (const name of BROWSERS) {
   test(name + ": installed extension", async t => {
     const { site, browser } = await session(t, name);
-    const id = await browser.installExtension(path.join(h.root, "dist-" + name));
+    const { id } = await browser.installExtension(path.join(h.root, "dist-" + name));
     const page = await browser.newPage();
 
     for (const fixture of ["browser.html", "replay.html"]) {
@@ -66,6 +66,42 @@ for (const name of BROWSERS) {
       assert.deepEqual(await h.state(page), CLEAN);
     });
 
+    await t.test("inactive watch players, previews and disabled replacements wait for readiness", async () => {
+      await page.goto(WATCH);
+      await h.cleaned(page);
+      await page.evaluate(() => {
+        const old = document.querySelector("ytd-watch-flexy");
+        old.hidden = true;
+        old.id = "retained";
+        const button = old.querySelector("button");
+        button.setAttribute("aria-checked", "true");
+        const preview = button.cloneNode(true);
+        preview.id = "preview";
+        const next = old.cloneNode(true);
+        next.id = "next-watch";
+        next.hidden = false;
+        next.querySelector("#movie_player").setAttribute("aria-disabled", "true");
+        window.taps = [];
+        for (const [node, label] of [[button, "old"], [preview, "preview"], [next.querySelector("button"), "next"]]) {
+          node.onclick = () => {
+            window.taps.push(label);
+            node.setAttribute("aria-checked", "false");
+          };
+        }
+        document.body.append(preview, next);
+        history.pushState({}, "", "/watch?v=next");
+        document.dispatchEvent(new Event("yt-navigate-finish"));
+      });
+      await pause(650);
+      assert.deepEqual(await page.evaluate(() => window.taps), []);
+      await page.$eval("#next-watch #movie_player", node => node.removeAttribute("aria-disabled"));
+      await page.waitForFunction(() => window.taps.length > 0, { timeout: 3000 });
+      assert.deepEqual(await page.evaluate(() => window.taps), ["next"]);
+      await page.$eval("#retained", node => { node.hidden = false; });
+      await page.waitForFunction(() => window.taps.length > 1, { timeout: 3000 });
+      assert.deepEqual(await page.evaluate(() => window.taps), ["next", "old"]);
+    });
+
     await t.test("client-side navigation to Shorts uses the standard player", async () => {
       await page.goto(SUBSCRIPTIONS);
       site.requests.length = 0;
@@ -92,18 +128,19 @@ for (const name of BROWSERS) {
     });
 
     await t.test("uninstall restores ordinary YouTube", async () => {
-      await page.goto("about:blank");
+      await page.close();
       await browser.uninstallExtension(id);
-      assert.deepEqual(await h.visit(site, page, "https://www.youtube.com/"), ["https://www.youtube.com/"]);
+      const ordinary = await browser.newPage();
+      assert.deepEqual(await h.visit(site, ordinary, "https://www.youtube.com/"), ["https://www.youtube.com/"]);
       await pause(500);
-      assert.equal((await h.state(page)).short, true);
+      assert.equal((await h.state(ordinary)).short, true);
     });
   });
 
   test(name + ": upgrade from the configurable 0.2.0 release", async t => {
     const { site, browser, extension } = await session(t, name);
     h.legacyExtension(name, extension);
-    const id = await browser.installExtension(extension);
+    const { id } = await browser.installExtension(extension);
     const page = await browser.newPage();
     // 0.2.0 writes its dynamic rules after reading settings on install.
     if (name === "chrome") await h.until(async () => (await h.dynamicRules(name, page, id)).length === 2);
@@ -113,7 +150,7 @@ for (const name of BROWSERS) {
 
     await page.goto("about:blank");
     h.copyBuild(name, extension);
-    assert.equal(await browser.installExtension(extension), id);
+    assert.equal((await browser.installExtension(extension)).id, id);
     await pause(1000);
 
     // Firefox cannot open extension pages here, and its 0.2.0 rules redirect like the fixed rules.
@@ -140,15 +177,29 @@ if (BROWSERS.includes("chrome")) {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "fix-yt-profile-"));
     const load = [path.join(h.root, "dist-chrome")];
     let browser = await h.launch("chrome", site.port, profile, load);
-    const worker = await browser.waitForTarget(target => target.type() === "service_worker");
-    const id = new URL(worker.url()).host;
-    await browser.close();
-    browser = await h.launch("chrome", site.port, profile, load);
     t.after(async () => {
       await browser.close();
       site.close();
       fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
     });
+    const worker = await browser.waitForTarget(target =>
+      target.type() === "service_worker" && target.url().endsWith("/background.js"));
+    const id = new URL(worker.url()).host;
+    await browser.close();
+    browser = await h.launch("chrome", site.port, profile, load);
+
+    // Launch can resolve before Chrome has restored unpacked extensions.
+    // Navigating to the popup early blocks and detaches the test frame.
+    const settings = await browser.newPage();
+    await settings.goto("chrome://extensions");
+    async function waitForState(enabled) {
+      // Include disabled installations, which are absent from the active set.
+      await settings.waitForFunction((extensionId, value) => new Promise(resolve => {
+        chrome.management.getAll(entries => resolve(entries.some(entry =>
+          entry.id === extensionId && entry.enabled === value)));
+      }), { timeout: 5000, polling: 50 }, id, enabled);
+    }
+    await waitForState(true);
     const page = await browser.newPage();
 
     await t.test("rules apply after a restart and no legacy rules return", async () => {
@@ -158,11 +209,8 @@ if (BROWSERS.includes("chrome")) {
     });
 
     const setEnabled = async enabled => {
-      const settings = await browser.newPage();
-      await settings.goto("chrome://extensions");
       await settings.evaluate((extensionId, value) => chrome.management.setEnabled(extensionId, value), id, enabled);
-      await settings.close();
-      await pause(500);
+      await waitForState(enabled);
     };
 
     await t.test("disabling restores ordinary YouTube", async () => {
