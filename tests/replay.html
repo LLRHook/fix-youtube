@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fix YouTube navigation replay</title>
+<link rel="stylesheet" href="../styles.css">
+<h1>Navigation replay</h1>
+<pre id="report"></pre>
+<ytd-search></ytd-search>
+<ytd-browse page-subtype="channels">
+  <ytd-rich-shelf-renderer><span id="title">For you</span></ytd-rich-shelf-renderer>
+</ytd-browse>
+<ytd-watch-flexy><div id="movie_player"></div></ytd-watch-flexy>
+<script>
+  // Keep search results mounted as a single-page app moves between views.
+  const search = document.querySelector("ytd-search");
+  const browse = document.querySelector("ytd-browse");
+  const shelf = browse.firstElementChild;
+  const player = document.querySelector("#movie_player");
+  search.innerHTML = '<ytd-shelf-renderer><span id="title">Latest uploads</span></ytd-shelf-renderer>'.repeat(48);
+</script>
+<script src="../content.js"></script>
+<script>
+(async () => {
+  const results = [];
+  const check = (name, pass) => results.push({ name, pass });
+  const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const navigate = () => {
+    document.dispatchEvent(new Event("yt-page-data-updated"));
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+  };
+  navigate();
+  await frame();
+
+  // Count work only during late subtype changes, after the navigation events.
+  let documentQueries = 0, unrelatedReads = 0;
+  for (const method of ["querySelector", "querySelectorAll"]) {
+    document[method] = function (...args) {
+      documentQueries++;
+      return Document.prototype[method].apply(this, args);
+    };
+  }
+  for (const item of search.children) {
+    item.querySelector = function (...args) {
+      unrelatedReads++;
+      return Element.prototype.querySelector.apply(this, args);
+    };
+  }
+  let correct = 0;
+  for (let i = 0; i < 24; i++) {
+    const subscriptions = i % 2 === 0;
+    browse.setAttribute("page-subtype", "pending");
+    browse.setAttribute("page-subtype", subscriptions ? "subscriptions" : "channels");
+    await frame();
+    if ((getComputedStyle(shelf).display === "none") === subscriptions) correct++;
+  }
+  delete document.querySelector;
+  delete document.querySelectorAll;
+  for (const item of search.children) delete item.querySelector;
+  check("All 24 late transitions hide or restore the shelf", correct === 24);
+  check("No full-document queries during subtype changes", documentQueries === 0);
+  check("Cached search shelves are not read again", unrelatedReads === 0);
+
+  // A replacement must take effect immediately even if two older controls
+  // ignore clicks. Repeated navigation cannot reset their own cooldowns.
+  const clicks = [];
+  function mount(name) {
+    const button = document.createElement("button");
+    button.className = "ytp-autonav-toggle-button";
+    button.setAttribute("aria-checked", "true");
+    button.onclick = () => {
+      clicks.push(name);
+      if (name === "current") button.setAttribute("aria-checked", "false");
+    };
+    player.appendChild(button);
+    return button;
+  }
+  mount("old");
+  mount("cached");
+  navigate();
+  const current = mount("current");
+  navigate();
+  window.dispatchEvent(new Event("popstate"));
+  check("The current control receives an immediate click", current.getAttribute("aria-checked") === "false");
+  check("Rapid navigation honours each cooldown", clicks.join(",") === "old,cached,current");
+  player.parentElement.hidden = true;
+  const preview = document.createElement("button");
+  preview.className = "ytp-autonav-toggle-button";
+  preview.setAttribute("aria-checked", "true");
+  preview.onclick = () => clicks.push("preview");
+  document.body.appendChild(preview);
+  await new Promise(resolve => setTimeout(resolve, 650));
+  check("Hidden players and inline previews stay untouched", clicks.join(",") === "old,cached,current");
+  player.parentElement.hidden = false;
+  await frame();
+  check("Restored controls resume after their cooldown", clicks.join(",") === "old,cached,current,old,cached");
+  player.replaceChildren();
+  await frame();
+  window.replayStats = { documentQueries, unrelatedReads, correct, clicks };
+  document.getElementById("report").textContent = JSON.stringify({ ...window.replayStats, results }, null, 2);
+  document.title = results.every(result => result.pass) ? "PASS - Navigation replay" : "FAIL - Navigation replay";
+  window.testResults = results;
+})();
+</script>

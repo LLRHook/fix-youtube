@@ -17,11 +17,20 @@ ytd-guide-entry-renderer:has(a[title="Shorts" i]),
 ytd-mini-guide-entry-renderer:has(a[title="Shorts" i]),
 ytd-guide-entry-renderer:has(path[d^="m13.467 1.19-8 4.7"]),
 ytd-mini-guide-entry-renderer:has(path[d^="m13.467 1.19-8 4.7"]),
-ytd-video-renderer:has(a[href^="/shorts/"]),
-ytd-compact-video-renderer:has(a[href^="/shorts/"]),
-ytd-grid-video-renderer:has(a[href^="/shorts/"]),
-ytd-rich-item-renderer:has(a[href^="/shorts/"]),
-yt-lockup-view-model:has(a[href^="/shorts/"]),
+/* Hide the whole grid cell, not just the Short inside it, or a gap remains. */
+ytd-rich-item-renderer:has(
+  yt-shorts-lockup-view-model, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2
+),
+/* Match the card destination so a Shorts reference in a full video's
+   description or metadata cannot remove it. */
+:is(ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer, ytd-rich-item-renderer):has(
+  > a[href^="/shorts/"]:only-child,
+  :is(a#thumbnail, a#video-title, a#video-title-link)[href^="/shorts/"]
+),
+yt-lockup-view-model:has(
+  > a[href^="/shorts/"]:only-child,
+  :is(a.yt-lockup-view-model__content-image, a.yt-lockup-metadata-view-model__title, a#thumbnail)[href^="/shorts/"]
+),
 ytd-notification-renderer:has(a[href^="/shorts/"]) {
   display: none !important;
 }
@@ -37,8 +46,8 @@ ytd-watch-next-secondary-results-renderer,
 }
 
 /* The content script switches autoplay off even while this is hidden. */
-.ytp-autonav-toggle,
-.ytp-autonav-toggle-button-container {
+ytd-watch-flexy #movie_player .ytp-autonav-toggle,
+ytd-watch-flexy #movie_player .ytp-autonav-toggle-button-container {
   display: none !important;
 }
 

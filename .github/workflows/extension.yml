@@ -16,14 +16,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # The upgrade test builds the 0.2.0 release from history.
           fetch-depth: 0
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
       - name: Install test tools and browsers
         run: npm ci
@@ -32,14 +32,14 @@ jobs:
       - name: Build and validate browser ZIPs
         run: python3 build.py
       - name: Validate Firefox package
-        run: npx --yes web-ext@10.7.0 lint --source-dir dist-firefox --warnings-as-errors --output text
+        run: npx --yes web-ext@10.10.0 lint --source-dir dist-firefox --warnings-as-errors --output text
       - name: Allow the Chrome sandbox
         # Ubuntu 24.04 blocks the unprivileged namespaces Chrome's sandbox needs.
         run: echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns
       - name: Test installed extensions in Chrome and Firefox
         run: npm run test:e2e
       - name: Upload extension packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fix-youtube-packages
           path: |
@@ -57,9 +57,9 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Download tested packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: fix-youtube-packages
       - name: Publish GitHub release
